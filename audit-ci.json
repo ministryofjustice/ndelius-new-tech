@@ -9,7 +9,9 @@
                 "active": true,
                 "expiry": "2027-03-01T00:00:00Z",
                 "notes": "Babel CLI 7 still requires glob 7, and no tracked build command invokes the CLI. Keep its supported dependency range until the CLI is upgraded or removed. If a future caller uses absolute ignore patterns with braces in the working or root directory, glob can miss the exclusions."
-            },
+            }
+        },
+        {
             "GHSA-c6wh-w8c3-cv3g|browserify>glob": {
                 "active": true,
                 "expiry": "2027-03-01T00:00:00Z",
