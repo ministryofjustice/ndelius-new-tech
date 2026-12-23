@@ -4,8 +4,11 @@ generic-service:
 
   resources:
     requests:
-      cpu: 1
-      memory: 512Mi
+      cpu: 128Mi
+      memory: 768Mi
+    limits:
+      cpu: "1"
+      memory: 1568Mi
 
   image:
     repository: quay.io/hmpps/ndelius-new-tech
