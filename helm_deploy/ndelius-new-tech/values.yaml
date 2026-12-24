@@ -4,7 +4,7 @@ generic-service:
 
   resources:
     requests:
-      cpu: 128Mi
+      cpu: 128m
       memory: 768Mi
     limits:
       cpu: "1"
