@@ -11,7 +11,7 @@ generic-service:
       memory: 1568Mi
 
   image:
-    repository: quay.io/hmpps/ndelius-new-tech
+    repository: ghcr.io/ministryofjustice/ndelius-new-tech
     tag: app_version # override at deployment time
     port: 9000
 

@@ -1,6 +1,6 @@
 # 'NDelius New Technology' Web Application
 
-[![CircleCI](https://circleci.com/gh/ministryofjustice/ndelius-new-tech.svg?style=svg)](https://circleci.com/gh/ministryofjustice/ndelius-new-tech)
+[![GitHub Actions pipeline](https://github.com/ministryofjustice/ndelius-new-tech/actions/workflows/pipeline.yml/badge.svg)](https://github.com/ministryofjustice/ndelius-new-tech/actions/workflows/pipeline.yml)
 
 A [Play Framework](https://www.playframework.com/) based website.
 
@@ -13,7 +13,7 @@ Fully asynchronous and non-blocking from the ground up, with the potential to se
 Prerequisites:
 - Java 25
 - [sbt](http://www.scala-sbt.org/release/docs) (Scala Build Tool)
-- Node 22
+- Node 24 (see `.nvmrc`)
 - [nDelius Wrapper](https://github.com/ministryofjustice/ndelius-wrapper)
 - [PDF Generator](https://github.com/ministryofjustice/pdf-generator)
 - Docker
@@ -50,7 +50,7 @@ Clone the [PDF Generator](https://github.com/ministryofjustice/pdf-generator) re
 
 #### Node dependencies
 
-Ensure you are using Node [lts/dubnium](https://nodejs.org/download/release/latest-dubnium/)
+Use Node 24, as specified in `.nvmrc`.
 
 ```
 npm i
@@ -126,23 +126,11 @@ Run all tests:
 Run frontend tests:
 - npm test
 
-### Circle CI build
+### GitHub Actions build and deployment
 
-#### Branch build
-The build pipeline performs the following steps
-- `sbt assembly`
-- deploy to the new tech smoke test environment
-- run smoke tests using the tests in  [Smoke Tests]
+The **Pipeline** runs Jest, sbt unit tests, both Cucumber suites, and Helm lint on branch pushes. It assembles a versioned JAR and builds a Docker image without publishing it on feature branches. Pushes to `main` publish to `ghcr.io/ministryofjustice/ndelius-new-tech` and deploy that version to `test` and `preprod`. Manual pipeline runs publish and deploy only when run on `main` with **push** enabled.
 
-If changes are required to the Smoke Tests which would break a `main` build then just branch the [Smoke Tests] with a branch of the _exact_ name as this branch. CircleCI will attempt to use a matching branch name else will use `master`
-
-#### Main build
-
-The build pipeline performs the following steps
-- sbt assembly
-- deploy to the new tech dev environment
-- deploy to the new tech smoke test environment
-- run smoke tests using the tests in  [Smoke Tests]
+Use **Deploy to environment** to deploy or roll back to an existing GHCR image tag.
 
 ### Development notes
 
@@ -162,5 +150,3 @@ Webpages are generated via Play Framework [Twirl](https://www.playframework.com/
  - PDF Generator
  - MongoDb (for Analytics)
  - Custody API (NOMIS)
-
-[Smoke Tests]: https://github.com/noms-digital-studio/ndelius-new-tech-smoke-test

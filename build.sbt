@@ -13,13 +13,14 @@ name := "ndelius2"
 
 organization := "uk.gov.justice.digital"
 
-version := sys.env.getOrElse("APP_VERSION",
-  conf.getString("app.version") + sys.env.getOrElse("CIRCLE_BUILD_NUM", "SNAPSHOT"))
+version := sys.env.getOrElse("APP_VERSION", conf.getString("app.version") + "SNAPSHOT")
 
 lazy val root = (project in file(".")).enablePlugins(PlayJava, SbtWeb, SbtJsEngine).configs( IntegrationTest )
 
 JsEngineKeys.engineType := JsEngineKeys.EngineType.Node
 npmSubcommand := NpmSubcommand.Ci
+// Both asset scopes install into the same node_modules directory.
+TestAssets / npmNodeModules := (Assets / npmNodeModules).value
 
 resolvers ++= Seq("Spring Release Repository" at "https://repo.spring.io/plugins-release")
 

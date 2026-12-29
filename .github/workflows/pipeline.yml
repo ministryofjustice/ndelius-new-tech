@@ -1,0 +1,174 @@
+name: Pipeline [test -> build -> deploy]
+
+on:
+  push:
+    branches:
+      - '**'
+  workflow_dispatch:
+    inputs:
+      additional_docker_tag:
+        description: Optional additional tag for the Docker image
+        type: string
+      push:
+        description: Publish the image and deploy it (main only)
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  # Cancel superseded branch builds without cancelling main releases awaiting approval.
+  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  app_version:
+    name: Create app version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.app_version.outputs.version }}
+      publish: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.push) && github.actor != 'dependabot[bot]' && github.triggering_actor != 'dependabot[bot]' }}
+    steps:
+      - name: Validate optional Docker tag
+        if: inputs.additional_docker_tag != ''
+        env:
+          DOCKER_TAG: ${{ inputs.additional_docker_tag }}
+        run: |
+          if [[ ! "$DOCKER_TAG" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$ ]]; then
+            echo "::error::The additional Docker tag is not valid."
+            exit 1
+          fi
+      - id: app_version
+        uses: ministryofjustice/hmpps-github-shared-actions/.github/actions/build-test-and-deploy/create_app_version@8cbe7e9a1468815373725a303e5b61e498fecd3c # v1.1.12
+
+  helm_lint:
+    name: helm lint
+    strategy:
+      matrix:
+        environment: [test, preprod, prod]
+    uses: ministryofjustice/hmpps-github-actions/.github/workflows/test_helm_lint.yml@v2 # WORKFLOW_VERSION
+    with:
+      environment: ${{ matrix.environment }}
+
+  verify:
+    name: ${{ matrix.suite }}
+    needs: [app_version]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: unit-tests
+            cucumber_tags: '@None'
+          - suite: bdd-sfr
+            cucumber_tags: '@SFR'
+          - suite: bdd-other
+            cucumber_tags: 'not @SFR'
+    env:
+      _JAVA_OPTIONS: '-Xms512m -Xmx1224m'
+      SBT_OPTS: '-Dsbt.jse.engineType=Node'
+      CUCUMBER_FILTER_TAGS: ${{ matrix.cucumber_tags }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version-file: .java-version
+          cache: sbt
+      - uses: sbt/setup-sbt@9491e4c02f17d1c7117b88ca1d882a6eb61c1895 # v1.6.1
+      - name: Install npm dependencies for Jest
+        if: matrix.suite == 'unit-tests'
+        run: npm ci
+      - name: Run Jest tests
+        if: matrix.suite == 'unit-tests'
+        run: npm test -- --ci
+      - name: Run sbt unit tests
+        if: matrix.suite == 'unit-tests'
+        run: sbt -batch test
+      - name: Run SFR BDD tests and retry failed scenarios once
+        if: matrix.suite == 'bdd-sfr'
+        run: |
+          sbt -batch 'testOnly bdd.RunCucumber' || {
+            test -s target/cucumber-rerun.txt && sbt -batch 'testOnly bdd.RerunCucumber'
+          }
+      - name: Run other BDD tests
+        if: matrix.suite == 'bdd-other'
+        run: sbt -batch 'testOnly bdd.RunCucumber'
+      - name: Upload sbt test reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.suite }}-reports
+          path: target/test-reports/
+      - name: Assemble fat JAR
+        if: matrix.suite == 'unit-tests'
+        env:
+          APP_VERSION: ${{ needs.app_version.outputs.version }}
+        run: sbt -batch 'set assembly / test := {}' assembly
+      - name: Upload JAR for Docker build
+        if: matrix.suite == 'unit-tests'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build-results
+          # A leading glob preserves the path the Dockerfile expects when the artifact is extracted.
+          path: '**/target/scala-2.13/ndelius2-${{ needs.app_version.outputs.version }}.jar'
+          if-no-files-found: error
+
+  build:
+    name: Build Docker image
+    needs: [app_version, verify]
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    uses: ministryofjustice/hmpps-github-actions/.github/workflows/docker_build.yml@v2 # WORKFLOW_VERSION
+    with:
+      docker_registry: ghcr.io
+      registry_org: ministryofjustice
+      image_name: ndelius-new-tech
+      image_version: ${{ needs.app_version.outputs.version }}
+      additional_docker_tag: ${{ inputs.additional_docker_tag }}
+      push: ${{ needs.app_version.outputs.publish == 'true' }}
+      docker_multiplatform: false
+      download_build_artifacts: true
+      generate_sbom: ${{ needs.app_version.outputs.publish == 'true' }}
+      attach_sbom_to_registry: ${{ needs.app_version.outputs.publish == 'true' }}
+      sign_image: ${{ needs.app_version.outputs.publish == 'true' }}
+
+  deploy_nonprod:
+    name: Deploy to ${{ matrix.environment }}
+    if: needs.app_version.outputs.publish == 'true'
+    needs: [app_version, build, helm_lint]
+    permissions:
+      contents: read
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        environment: [test, preprod]
+    uses: ministryofjustice/hmpps-github-actions/.github/workflows/deploy_to_env.yml@v2 # WORKFLOW_VERSION
+    secrets: inherit
+    with:
+      environment: ${{ matrix.environment }}
+      app_version: ${{ needs.build.outputs.app_version }}
+
+  deploy_prod:
+    name: Deploy to prod
+    needs: [build, deploy_nonprod]
+    permissions:
+      contents: read
+      id-token: write
+    uses: ministryofjustice/hmpps-github-actions/.github/workflows/deploy_to_env.yml@v2 # WORKFLOW_VERSION
+    secrets: inherit
+    with:
+      environment: prod
+      app_version: ${{ needs.build.outputs.app_version }}
